@@ -1,0 +1,6 @@
+{
+  "name": "flowdo-discord-proxy",
+  "version": "1.0.0",
+  "description": "Lightweight Discord Webhook Proxy for FlowDo",
+  "main": "api/discord-webhook.js"
+}

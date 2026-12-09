@@ -33,7 +33,8 @@ export default function ScheduleModal({
   const [taskTitle, setTaskTitle] = useState('');
   const [category, setCategory] = useState('Olahraga');
   const [selectedDays, setSelectedDays] = useState([1, 3, 5]); // Mon, Wed, Fri by default
-  const [testStatus, setTestStatus] = useState('');
+  const [testStatus, setTestStatus] = useState(null);
+  const [isSendingTest, setIsSendingTest] = useState(false);
 
   if (!isOpen) return null;
 
@@ -60,18 +61,32 @@ export default function ScheduleModal({
   };
 
   const handleSendTestWebhook = async () => {
-    setTestStatus('Mengirim notifikasi tes...');
+    setIsSendingTest(true);
+    setTestStatus({ type: 'info', text: 'Mengirim notifikasi tes melalui proxy...' });
     try {
-      await sendDiscordAccountabilityAlert({
+      const result = await sendDiscordAccountabilityAlert({
         userEmail: user?.email || 'test-user@flowdo.app',
         taskTitle: 'TES DISCORD WEBHOOK: Jogging 5km (Uji Coba Sistem)',
         category: 'Olahraga',
         missedDate: 'Kemarin'
       });
-      setTestStatus('Tes Discord webhook berhasil dikirim! Silakan periksa channel Discord.');
-      setTimeout(() => setTestStatus(''), 5000);
-    } catch (err) {
-      setTestStatus('Gagal mengirim webhook.');
+
+      if (result?.success) {
+        setTestStatus({
+          type: 'success',
+          text: 'Tes Discord alert berhasil dikirim melalui backend proxy! Silakan periksa channel Discord.'
+        });
+      } else {
+        setTestStatus({
+          type: 'error',
+          text: `Gagal mengirim alert: ${result?.error || 'Periksa konfigurasi backend proxy.'}`
+        });
+      }
+      setTimeout(() => setTestStatus(null), 6000);
+    } catch {
+      setTestStatus({ type: 'error', text: 'Gagal mengirim alert melalui backend proxy.' });
+    } finally {
+      setIsSendingTest(false);
     }
   };
 
@@ -112,18 +127,31 @@ export default function ScheduleModal({
 
           <button
             type="button"
+            disabled={isSendingTest}
             onClick={handleSendTestWebhook}
-            className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium transition-colors shrink-0 flex items-center gap-1.5 shadow-sm"
+            className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-medium transition-colors shrink-0 flex items-center gap-1.5 shadow-sm"
           >
             <Send size={13} />
-            <span>Kirim Tes Alert</span>
+            <span>{isSendingTest ? 'Mengirim...' : 'Kirim Tes Alert'}</span>
           </button>
         </div>
 
         {testStatus && (
-          <div className="mb-4 p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 text-xs flex items-center gap-2">
-            <CheckCircle2 size={15} className="shrink-0" />
-            <span>{testStatus}</span>
+          <div
+            className={`mb-4 p-2.5 rounded-lg text-xs flex items-center gap-2 border ${
+              testStatus.type === 'error'
+                ? 'bg-red-500/10 border-red-500/20 text-red-300'
+                : testStatus.type === 'info'
+                ? 'bg-indigo-500/10 border-indigo-500/20 text-indigo-300'
+                : 'bg-emerald-500/10 border-emerald-500/20 text-emerald-300'
+            }`}
+          >
+            {testStatus.type === 'error' ? (
+              <AlertCircle size={15} className="shrink-0" />
+            ) : (
+              <CheckCircle2 size={15} className="shrink-0" />
+            )}
+            <span>{testStatus.text}</span>
           </div>
         )}
 

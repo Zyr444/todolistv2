@@ -1,8 +1,56 @@
 import { supabase, isSupabaseConfigured } from '../lib/supabaseClient';
 
-const DISCORD_WEBHOOK_URL =
-  import.meta.env.VITE_DISCORD_WEBHOOK_URL ||
-  'https://discord.com/api/webhooks/1563083929932664882/XB9SCk_ST_OVmZPDU8z5k93ivkPYxQzIwCkQgitMh-_3Z5y47QeZYW0Fwtfd8itGgLdb';
+const PLACEHOLDER_PROXY_HOSTS = [
+  'your-discord-proxy.workers.dev',
+  'flowdo-discord-proxy.workers.dev',
+  'your-subdomain.workers.dev',
+];
+
+const DIRECT_DISCORD_WEBHOOK_PATTERN =
+  /^https?:\/\/(?:discord\.com|discordapp\.com)\/api\/webhooks\//i;
+
+/**
+ * Resolves the backend proxy URL for sending Discord accountability alerts.
+ * Never allows direct client-to-Discord webhook calls or VITE_DISCORD_WEBHOOK_URL exposure.
+ */
+export const resolveDiscordProxyUrl = () => {
+  const configured = (import.meta.env.VITE_DISCORD_PROXY_URL || '').trim();
+
+  if (configured) {
+    if (DIRECT_DISCORD_WEBHOOK_PATTERN.test(configured)) {
+      console.error(
+        '[FlowDo] Security block: Raw Discord webhook URLs must never be placed in VITE_DISCORD_PROXY_URL. Configure a backend proxy URL instead.'
+      );
+      return { url: null, error: 'Direct Discord webhook URL is blocked on client' };
+    }
+
+    if (PLACEHOLDER_PROXY_HOSTS.some((host) => configured.includes(host))) {
+      console.warn(
+        '[FlowDo] Discord alert skipped: Replace placeholder VITE_DISCORD_PROXY_URL with your deployed proxy URL.'
+      );
+      return { url: null, error: 'Placeholder proxy URL configured' };
+    }
+
+    return { url: configured, error: null };
+  }
+
+  // Local Vite dev server routes /todolistv2/api/discord-webhook -> api/discord-webhook.js
+  if (import.meta.env.DEV) {
+    const base = import.meta.env.BASE_URL || '/';
+    return { url: `${base.replace(/\/?$/, '/')}api/discord-webhook`, error: null };
+  }
+
+  // Static GitHub Pages cannot execute serverless functions without VITE_DISCORD_PROXY_URL
+  if (typeof window !== 'undefined' && window.location.hostname.endsWith('.github.io')) {
+    console.warn(
+      '[FlowDo] Discord alert skipped: Configure VITE_DISCORD_PROXY_URL in GitHub Actions secrets pointing to your Cloudflare Worker or Vercel proxy.'
+    );
+    return { url: null, error: 'VITE_DISCORD_PROXY_URL is not configured for GitHub Pages' };
+  }
+
+  // Same-origin serverless hosting (e.g., Vercel or local preview)
+  return { url: '/api/discord-webhook', error: null };
+};
 
 /**
  * Format Date to YYYY-MM-DD in local time
@@ -15,69 +63,75 @@ export const formatDateKey = (date) => {
 };
 
 /**
- * Sends a strict accountability alert message to the Discord Webhook
+ * Sends a strict accountability alert via the FlowDo backend/proxy endpoint.
+ * The raw Discord webhook URL remains strictly on the server.
  */
-export const sendDiscordAccountabilityAlert = async ({ userEmail, taskTitle, category, missedDate }) => {
-  if (!DISCORD_WEBHOOK_URL) return;
+export const sendDiscordAccountabilityAlert = async ({
+  userEmail,
+  taskTitle,
+  category,
+  missedDate,
+}) => {
+  const { url: proxyUrl, error: urlError } = resolveDiscordProxyUrl();
+  if (!proxyUrl) {
+    return { success: false, error: urlError || 'Discord proxy URL not configured' };
+  }
 
-  const payload = {
-    username: "FlowDo Accountability Sentinel",
-    avatar_url: "https://cdn-icons-png.flaticon.com/512/564/564619.png",
-    embeds: [
-      {
-        title: "🚨 FLOWDO ACCOUNTABILITY ALERT: MISSED TASK DETECTED",
-        description: `**Discipline Failure Notice for:** \`${userEmail}\`\n\n` +
-          `A scheduled commitment was **NOT** completed yesterday as planned.\n\n` +
-          `📋 **Task:** ${taskTitle}\n` +
-          `🏷️ **Category:** ${category}\n` +
-          `📅 **Missed Date:** ${missedDate}\n\n` +
-          `⚠️ **Strict Accountability Warning:**\n` +
-          `> *"Small disciplines repeated with consistency every day lead to great achievements gained slowly over time."*\n` +
-          `You missed yesterday's milestone. Procrastination is the thief of potential. Reset, refocus, and crush today's objectives!`,
-        color: 15548997, // Discord Red #ED4245
-        fields: [
-          {
-            name: "Status",
-            value: "❌ FAILED / INCOMPLETE",
-            inline: true
-          },
-          {
-            name: "Action Required",
-            value: "Execute today's tasks immediately",
-            inline: true
-          }
-        ],
-        footer: {
-          text: "FlowDo • Azhryyy@all rights reserved"
-        },
-        timestamp: new Date().toISOString()
+  const headers = {
+    'Content-Type': 'application/json',
+  };
+
+  if (isSupabaseConfigured) {
+    try {
+      const { data } = await supabase.auth.getSession();
+      if (data?.session?.access_token) {
+        headers.Authorization = `Bearer ${data.session.access_token}`;
       }
-    ]
+    } catch {
+      // Proceed without auth header if session lookup fails
+    }
+  }
+
+  const alertPayload = {
+    type: 'accountability_alert',
+    userEmail: userEmail || 'user@flowdo.app',
+    taskTitle: taskTitle || 'Scheduled Task',
+    category: category || 'General',
+    missedDate: missedDate || formatDateKey(new Date()),
   };
 
   try {
-    const res = await fetch(DISCORD_WEBHOOK_URL, {
+    const res = await fetch(proxyUrl, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify(payload)
+      headers,
+      body: JSON.stringify(alertPayload),
     });
 
-    if (!res.ok) {
-      console.warn(`[FlowDo] Discord webhook responded with status ${res.status}`);
-    } else {
-      console.log(`[FlowDo] Discord accountability alert dispatched for: "${taskTitle}"`);
+    let responseData = null;
+    try {
+      responseData = await res.json();
+    } catch {
+      responseData = null;
     }
+
+    if (!res.ok) {
+      const errMsg = responseData?.error || responseData?.message || `HTTP ${res.status}`;
+      console.warn(`[FlowDo] Alert proxy responded with status ${res.status}: ${errMsg}`);
+      return { success: false, status: res.status, error: errMsg };
+    }
+
+    console.log(`[FlowDo] Discord accountability alert dispatched via proxy for: "${alertPayload.taskTitle}"`);
+    return { success: true, status: res.status };
   } catch (err) {
-    console.error('[FlowDo] Error sending Discord accountability alert:', err);
+    console.error('[FlowDo] Error sending accountability alert through proxy:', err);
+    return { success: false, error: err.message || 'Network error reaching proxy' };
   }
 };
 
 /**
  * Client-Side Check on App Mount:
  * 1. Checks today's day of week & auto-injects scheduled tasks into `tasks` table if not already present.
- * 2. Checks yesterday's day of week & detects uncompleted tasks, firing Discord webhook alerts.
+ * 2. Checks yesterday's day of week & detects uncompleted tasks, firing Discord webhook alerts via proxy.
  */
 export const runScheduleAutoInjectionAndMissedCheck = async (user) => {
   if (!user || !user.id || !isSupabaseConfigured) {
@@ -174,13 +228,15 @@ export const runScheduleAutoInjectionAndMissedCheck = async (user) => {
           const alreadyAlerted = localStorage.getItem(alertKey);
 
           if (!alreadyAlerted) {
-            await sendDiscordAccountabilityAlert({
+            const alertResult = await sendDiscordAccountabilityAlert({
               userEmail: user.email,
               taskTitle: schedule.task_title,
               category: schedule.category || 'General',
               missedDate: yesterdayStr
             });
-            localStorage.setItem(alertKey, 'true');
+            if (alertResult?.success) {
+              localStorage.setItem(alertKey, 'true');
+            }
           }
         }
       }

@@ -27,27 +27,66 @@ export default function PomodoroWidget() {
 
   const timerRef = useRef(null);
 
-  // Play gentle web audio synth chime when timer completes
-  const playChime = () => {
+  // Synthesize GTA San Andreas "Mission Passed" style G-funk fanfare via Web Audio API
+  const playMissionPassedSynth = () => {
     try {
       const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-      const osc = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
+      const now = audioCtx.currentTime;
 
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(587.33, audioCtx.currentTime); // D5
-      osc.frequency.exponentialRampToValueAtTime(880, audioCtx.currentTime + 0.3); // A5
+      const playTone = (freq, startOffset, duration, type = 'sawtooth', peakGain = 0.12) => {
+        const osc = audioCtx.createOscillator();
+        const filter = audioCtx.createBiquadFilter();
+        const gain = audioCtx.createGain();
 
-      gain.gain.setValueAtTime(0.25, audioCtx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 1.2);
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, now + startOffset);
 
-      osc.connect(gain);
-      gain.connect(audioCtx.destination);
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(type === 'sawtooth' ? 1600 : 2800, now + startOffset);
 
-      osc.start();
-      osc.stop(audioCtx.currentTime + 1.2);
+        gain.gain.setValueAtTime(0.0001, now + startOffset);
+        gain.gain.linearRampToValueAtTime(peakGain, now + startOffset + 0.03);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + startOffset + duration);
+
+        osc.connect(filter);
+        filter.connect(gain);
+        gain.connect(audioCtx.destination);
+
+        osc.start(now + startOffset);
+        osc.stop(now + startOffset + duration + 0.05);
+      };
+
+      // Sub-bass hits (G2 -> F2 -> Bb2)
+      playTone(98.0, 0.0, 0.45, 'triangle', 0.25);
+      playTone(87.31, 0.45, 0.35, 'triangle', 0.22);
+      playTone(116.54, 0.8, 1.3, 'triangle', 0.28);
+
+      // Warm brass/organ chords (Gm7 -> F -> Bbmaj7)
+      [196.0, 233.08, 293.66, 349.23].forEach((f) => playTone(f, 0.0, 0.42, 'sawtooth', 0.06));
+      [174.61, 220.0, 261.63, 349.23].forEach((f) => playTone(f, 0.45, 0.32, 'sawtooth', 0.06));
+      [233.08, 293.66, 349.23, 440.0].forEach((f) => playTone(f, 0.8, 1.35, 'sawtooth', 0.075));
+
+      // Signature rising lead/bell notes
+      playTone(587.33, 0.05, 0.22, 'sine', 0.14); // D5
+      playTone(698.46, 0.28, 0.22, 'sine', 0.14); // F5
+      playTone(783.99, 0.50, 0.25, 'sine', 0.15); // G5
+      playTone(932.33, 0.82, 1.25, 'sine', 0.18); // Bb5
     } catch (e) {
       console.warn('Audio context blocked or unsupported', e);
+    }
+  };
+
+  // Play custom local MP3 if provided (public/sounds/mission-passed.mp3), else fallback to Web Audio synth
+  const playMissionPassedSound = () => {
+    try {
+      const baseUrl = import.meta.env.BASE_URL || '/';
+      const audio = new Audio(`${baseUrl}sounds/mission-passed.mp3`);
+      audio.volume = 0.75;
+      audio.play().catch(() => {
+        playMissionPassedSynth();
+      });
+    } catch {
+      playMissionPassedSynth();
     }
   };
 
@@ -58,7 +97,7 @@ export default function PomodoroWidget() {
           if (prev <= 1) {
             clearInterval(timerRef.current);
             setIsRunning(false);
-            playChime();
+            playMissionPassedSound();
 
             if (mode === 'focus') {
               setSessionsCompleted((s) => s + 1);
@@ -138,12 +177,22 @@ export default function PomodoroWidget() {
               </div>
             </div>
 
-            <button
-              onClick={() => setIsOpen(false)}
-              className="p-1.5 text-neutral-400 hover:text-white rounded-lg hover:bg-neutral-800 transition-colors"
-            >
-              <X size={16} />
-            </button>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={playMissionPassedSound}
+                className="p-1.5 text-neutral-400 hover:text-indigo-400 rounded-lg hover:bg-neutral-800 transition-colors"
+                title="Tes Sound Mission Passed"
+              >
+                <Volume2 size={15} />
+              </button>
+              <button
+                onClick={() => setIsOpen(false)}
+                className="p-1.5 text-neutral-400 hover:text-white rounded-lg hover:bg-neutral-800 transition-colors"
+              >
+                <X size={16} />
+              </button>
+            </div>
           </div>
 
           {/* Mode Selector Tabs */}

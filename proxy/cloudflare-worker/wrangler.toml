@@ -1,0 +1,8 @@
+name = "flowdo-discord-proxy"
+main = "worker.js"
+compatibility_date = "2024-01-01"
+
+# NOTE: Do NOT put your actual Discord Webhook URL in this file!
+# Instead, set it using:
+#   npx wrangler secret put DISCORD_WEBHOOK_URL
+# Or in Cloudflare Dashboard -> Settings -> Variables -> Environment Variables
